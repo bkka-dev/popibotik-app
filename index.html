@@ -36,11 +36,13 @@
     #moods { display: flex; gap: 8px; flex-wrap: wrap; }
     label input { margin-right: 8px; }
   </style>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <main>
     <h1>popibotik ♡</h1>
 
+    <p id="status" role="status"></p>
     <nav aria-label="Разделы">
       <button data-page="places" aria-pressed="true">🍽 Места</button>
       <button data-page="mood" aria-pressed="false">💛 Муд</button>
@@ -80,197 +82,81 @@
     </section>
   </main>
 
-  <script>
-    const byId = id => document.getElementById(id);
-    const places = [];
-    let wishBusy = false;
-
-function loadWishes(action = 'list', wish) {
-  // При клике на вкладку браузер передаёт событие.
-  if (typeof action !== 'string') action = 'list';
-  if (wishBusy) return;
-
-  const form = byId('wishForm');
-  const input = form.elements.entry;
-  const list = byId('wishList');
-  const addButton = form.querySelector('button');
-  wishBusy = true;
-  addButton.disabled = true;
-  input.disabled = true;
-  list.textContent = action === 'list' ? 'Загружаю…' : 'Сохраняю…';
-
-  function unlock() {
-    wishBusy = false;
-    addButton.disabled = false;
-    input.disabled = false;
+<script>
+const id = key => document.getElementById(key);
+const app = window.Telegram?.WebApp;
+const endpoint = 'https://script.google.com/macros/s/AKfycbwYmteZ9uYfrUuAJk3bFQ-VUZiz-Vr7YwYQvDriK51raa2qC1ncWLwjQzQObEuuBIeQAQ/exec?mini=1';
+let data = null;
+let busy = false;
+const status = id('status');
+function render() {
+  id('placeList').replaceChildren(...data.places.map(item));
+  id('moodResult').textContent = data.moods.join(' · ') || 'Сегодня отметок пока нет.';
+  id('wishList').replaceChildren(...data.wishes.map(w => {
+    const li = item((w.done?'✅ ':'♡ ')+w.text+' ');
+    if (!w.done) {
+      const b = document.createElement('button');
+      b.textContent='Сбылось';
+      b.onclick=()=>request('done', w.text, w.row);
+      li.append(b);
+    }
+    return li;
+  }));
+}
+function item(text) {
+  const li=document.createElement('li');
+  li.textContent=text;
+  return li;
+}
+async function request(action='list', text='', row=null) {
+  if (busy) return false;
+  if (!app?.initData) {
+    status.textContent='Открой приложение кнопкой меню в чате popibotik.';
+    return false;
   }
-
-  const request = google.script.run
-    .withSuccessHandler(wishes => {
-      unlock();
-      if (action === 'add') input.value = '';
-      list.replaceChildren();
-
-      if (!wishes.length) list.textContent = 'Какое у вас первое желание? 💛';
-      for (const item of wishes) {
-        const li = document.createElement('li');
-        li.append((item.done ? '✅ ' : '♡ ') + item.text + ' ');
-        if (!item.done) {
-          const button = document.createElement('button');
-          button.textContent = 'Сбылось';
-          button.onclick = () => loadWishes('done', item);
-          li.append(button);
-        }
-        list.append(li);
-      }
-    })
-    .withFailureHandler(error => {
-      unlock();
-      list.textContent = 'Ошибка: ' + error.message;
-    });
-
-  if (action === 'list') request.getPreviewWishes();
-  if (action === 'add') request.savePreviewWish('add', input.value.trim(), null);
-  if (action === 'done') request.savePreviewWish('done', wish.text, wish.row);
+  busy=true;
+  status.textContent=action==='list'?'Загружаю…':'Сохраняю…';
+  try {
+    const response=await fetch(endpoint,{method:'POST',credentials:'omit',
+      body:JSON.stringify({auth:app.initData,action,text,row}),signal:AbortSignal.timeout(25000)});
+    const result=await response.json();
+    if (result.error) {status.textContent=result.error;return false;}
+    if (!Array.isArray(result.places)) throw Error();
+    data=result;
+    render();
+    status.textContent=action==='list'?'':'Сохранено 💛';
+    return true;
+  } catch (_) {
+    status.textContent='Нет связи с таблицей. Попробуй открыть вкладку ещё раз.';
+    return false;
+  } finally {busy=false;}
 }
-
- {
-  event.preventDefault();
-  if (event.target.elements.entry.value.trim()) loadWishes('add');
-}; {
-  const list = byId('wishList');
-  list.textContent = 'Загружаю…';
-
-  google.script.run
-    .withSuccessHandler(wishes => {
-      list.replaceChildren();
-      if (!wishes.length) {
-        list.textContent = 'Пока пусто. Добавь первое желание в чате 💛';
-        return;
-      }
-
-      for (const wish of wishes) {
-        const item = document.createElement('li');
-        item.textContent = (wish.done ? '✅ ' : '♡ ') + wish.text;
-        if (wish.done) item.style.textDecoration = 'line-through';
-        list.append(item);
-      }
-    })
-    .withFailureHandler(error => {
-      list.textContent = 'Не удалось загрузить желания: ' + error.message;
-    })
-    .getPreviewWishes();
+document.querySelectorAll('nav button').forEach(button=>{
+  button.onclick=()=>{
+    document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!==button.dataset.page);
+    document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+    request();
+  };
+});
+for (const [formId,action] of [['placeForm','place'],['wishForm','wish']]) {
+  id(formId).onsubmit=async event=>{
+    event.preventDefault();
+    const input=event.currentTarget.elements.entry;
+    const text=input.value.trim();
+    if (text && await request(action,text) && input.value.trim()===text) input.value='';
+  };
 }
-
-document.querySelector('[data-page="wishes"]').addEventListener('click', loadWishes);
-    const moodSummary = document.createElement('p');
-moodSummary.style.whiteSpace = 'pre-line';
-byId('moods').before(moodSummary);
-
-function loadMoods() {
-  moodSummary.textContent = 'Загружаю…';
-  google.script.run
-    .withSuccessHandler(rows => {
-      moodSummary.textContent = rows.length
-        ? rows.join('\n')
-        : 'Сегодня ещё никто не отметил настроение.';
-    })
-    .withFailureHandler(error => {
-      moodSummary.textContent = 'Не удалось загрузить настроение: ' + error.message;
-    })
-    .getPreviewMoods();
-}
-
-document.querySelector('[data-page="mood"]').addEventListener('click', loadMoods);
-    google.script.run
-  .withSuccessHandler(names => {
-    const list = document.getElementById('placeList');
-    for (const name of names) {
-      places.push(name);
-      const item = document.createElement('li');
-      item.textContent = name;
-      list.append(item);
-    }
-    if (!names.length) {
-      document.getElementById('choice').textContent =
-        'В таблице пока нет мест. Добавь кафе через чат с ботом.';
-    }
-  })
-  .withFailureHandler(error => {
-    document.getElementById('choice').textContent =
-      'Не удалось загрузить места: ' + error.message;
-  })
-  .getPreviewPlaces();
-
-    document.querySelectorAll('nav button').forEach(button => {
-      button.onclick = () => {
-        document.querySelectorAll('main section').forEach(section => {
-          section.hidden = section.id !== button.dataset.page;
-        });
-        document.querySelectorAll('nav button').forEach(tab => {
-          tab.setAttribute('aria-pressed', String(tab === button));
-        });
-      };
-    });
-
-   byId('placeForm').onsubmit = event => {
-  event.preventDefault();
-  const form = event.target;
-  const input = form.elements.entry;
-  const button = form.querySelector('button');
-  const name = input.value.trim();
-  if (!name || button.disabled) return;
-
-  button.disabled = true;
-  byId('choice').textContent = 'Сохраняю…';
-
-  google.script.run
-    .withSuccessHandler(added => {
-      button.disabled = false;
-      if (!places.some(place => place.toLowerCase() === name.toLowerCase())) {
-        places.push(name);
-        const item = document.createElement('li');
-        item.textContent = name;
-        byId('placeList').append(item);
-      }
-      input.value = '';
-      byId('choice').textContent = added ? 'Место сохранено 💛' : 'Уже есть в списке';
-    })
-    .withFailureHandler(error => {
-      button.disabled = false;
-      byId('choice').textContent = 'Не удалось сохранить: ' + error.message;
-    })
-    .addPreviewPlace(name);
+id('pick').onclick=async()=>{
+  if (!data && !await request()) return;
+  const places=data.places;
+  id('choice').textContent=places.length?'Сегодня идём в '+places[Math.floor(Math.random()*places.length)]:'Добавь первое место.';
 };
-
-    byId('pick').onclick = () => {
-      byId('choice').textContent = places.length
-        ? 'Сегодня идём в ' + places[Math.floor(Math.random() * places.length)] + ' 💛'
-        : 'Сначала добавь хотя бы одно место.';
-    };
-
-    byId('moods').onclick = event => {
-      const button = event.target.closest('button');
-      if (button) byId('moodResult').textContent = 'Твой муд на сегодня: ' + button.textContent;
-    };
-
-    byId('wishForm').onsubmit = event => {
-      event.preventDefault();
-      const input = event.target.elements.entry;
-      const wish = input.value.trim();
-      if (!wish) return;
-      const item = document.createElement('li');
-      const label = document.createElement('label');
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.onchange = () => {
-        label.style.textDecoration = check.checked ? 'line-through' : '';
-      };
-      label.append(check, document.createTextNode(wish));
-      item.append(label);
-      byId('wishList').append(item);
-      input.value = '';
-    };
-  </script>
+id('moods').onclick=e=>{
+  const button=e.target.closest('button');
+  if (button) request('mood',button.textContent);
+};
+app?.ready();
+request();
+</script>
 </body>
 </html>
