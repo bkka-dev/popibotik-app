@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #fbf6f1; color: #352c2b;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    main { max-width: 500px; margin: auto; padding: 30px 18px; }
+    h1 { margin: 0 0 22px; font-size: 32px; letter-spacing: -1px; }
+    h2 { margin: 0 0 14px; font-size: 22px; }
+    nav { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+    button, input { font: inherit; }
+    button {
+      cursor: pointer; border: 0; border-radius: 12px;
+      padding: 10px 14px; background: #efe5df; color: inherit;
+    }
+    nav button[aria-pressed="true"], .primary {
+      background: #743d50; color: white;
+    }
+    section {
+      padding: 20px; background: white; border: 1px solid #eadfd9;
+      border-radius: 20px;
+    }
+    form { display: flex; gap: 6px; margin: 14px 0; }
+    input {
+      flex: 1; min-width: 0; padding: 10px; border-radius: 10px;
+      border: 1px solid #cdbdb7;
+    }
+    ul { padding-left: 22px; overflow-wrap: anywhere; }
+    li { margin: 8px 0; }
+    p:empty { display: none; }
+    #moods { display: flex; gap: 8px; flex-wrap: wrap; }
+    label input { margin-right: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>popibotik ♡</h1>
+
+    <nav aria-label="Разделы">
+      <button data-page="places" aria-pressed="true">🍽 Места</button>
+      <button data-page="mood" aria-pressed="false">💛 Муд</button>
+      <button data-page="wishes" aria-pressed="false">🎁 Вишлист</button>
+    </nav>
+
+    <section id="places">
+      <h2>Где сегодня поедим?</h2>
+      <form id="placeForm">
+        <input name="entry" aria-label="Название места"
+               placeholder="Наше любимое кафе" maxlength="120" required>
+        <button>Добавить</button>
+      </form>
+      <ul id="placeList"></ul>
+      <button class="primary" id="pick">Выбрать за нас</button>
+      <p id="choice" role="status"></p>
+    </section>
+
+    <section id="mood" hidden>
+      <h2>Как ты сегодня?</h2>
+      <div id="moods">
+        <button>😊 Отлично</button>
+        <button>😌 Спокойно</button>
+        <button>😔 Грустно</button>
+      </div>
+      <p id="moodResult" role="status"></p>
+    </section>
+
+    <section id="wishes" hidden>
+      <h2>Наш вишлист</h2>
+      <form id="wishForm">
+        <input name="entry" aria-label="Желание"
+               placeholder="Что хочется сделать вместе?" maxlength="250" required>
+        <button>Добавить</button>
+      </form>
+      <ul id="wishList"></ul>
+    </section>
+  </main>
+
+  <script>
+    const byId = id => document.getElementById(id);
+    const places = [];
+    let wishBusy = false;
+
+function loadWishes(action = 'list', wish) {
+  // При клике на вкладку браузер передаёт событие.
+  if (typeof action !== 'string') action = 'list';
+  if (wishBusy) return;
+
+  const form = byId('wishForm');
+  const input = form.elements.entry;
+  const list = byId('wishList');
+  const addButton = form.querySelector('button');
+  wishBusy = true;
+  addButton.disabled = true;
+  input.disabled = true;
+  list.textContent = action === 'list' ? 'Загружаю…' : 'Сохраняю…';
+
+  function unlock() {
+    wishBusy = false;
+    addButton.disabled = false;
+    input.disabled = false;
+  }
+
+  const request = google.script.run
+    .withSuccessHandler(wishes => {
+      unlock();
+      if (action === 'add') input.value = '';
+      list.replaceChildren();
+
+      if (!wishes.length) list.textContent = 'Какое у вас первое желание? 💛';
+      for (const item of wishes) {
+        const li = document.createElement('li');
+        li.append((item.done ? '✅ ' : '♡ ') + item.text + ' ');
+        if (!item.done) {
+          const button = document.createElement('button');
+          button.textContent = 'Сбылось';
+          button.onclick = () => loadWishes('done', item);
+          li.append(button);
+        }
+        list.append(li);
+      }
+    })
+    .withFailureHandler(error => {
+      unlock();
+      list.textContent = 'Ошибка: ' + error.message;
+    });
+
+  if (action === 'list') request.getPreviewWishes();
+  if (action === 'add') request.savePreviewWish('add', input.value.trim(), null);
+  if (action === 'done') request.savePreviewWish('done', wish.text, wish.row);
+}
+
+ {
+  event.preventDefault();
+  if (event.target.elements.entry.value.trim()) loadWishes('add');
+}; {
+  const list = byId('wishList');
+  list.textContent = 'Загружаю…';
+
+  google.script.run
+    .withSuccessHandler(wishes => {
+      list.replaceChildren();
+      if (!wishes.length) {
+        list.textContent = 'Пока пусто. Добавь первое желание в чате 💛';
+        return;
+      }
+
+      for (const wish of wishes) {
+        const item = document.createElement('li');
+        item.textContent = (wish.done ? '✅ ' : '♡ ') + wish.text;
+        if (wish.done) item.style.textDecoration = 'line-through';
+        list.append(item);
+      }
+    })
+    .withFailureHandler(error => {
+      list.textContent = 'Не удалось загрузить желания: ' + error.message;
+    })
+    .getPreviewWishes();
+}
+
+document.querySelector('[data-page="wishes"]').addEventListener('click', loadWishes);
+    const moodSummary = document.createElement('p');
+moodSummary.style.whiteSpace = 'pre-line';
+byId('moods').before(moodSummary);
+
+function loadMoods() {
+  moodSummary.textContent = 'Загружаю…';
+  google.script.run
+    .withSuccessHandler(rows => {
+      moodSummary.textContent = rows.length
+        ? rows.join('\n')
+        : 'Сегодня ещё никто не отметил настроение.';
+    })
+    .withFailureHandler(error => {
+      moodSummary.textContent = 'Не удалось загрузить настроение: ' + error.message;
+    })
+    .getPreviewMoods();
+}
+
+document.querySelector('[data-page="mood"]').addEventListener('click', loadMoods);
+    google.script.run
+  .withSuccessHandler(names => {
+    const list = document.getElementById('placeList');
+    for (const name of names) {
+      places.push(name);
+      const item = document.createElement('li');
+      item.textContent = name;
+      list.append(item);
+    }
+    if (!names.length) {
+      document.getElementById('choice').textContent =
+        'В таблице пока нет мест. Добавь кафе через чат с ботом.';
+    }
+  })
+  .withFailureHandler(error => {
+    document.getElementById('choice').textContent =
+      'Не удалось загрузить места: ' + error.message;
+  })
+  .getPreviewPlaces();
+
+    document.querySelectorAll('nav button').forEach(button => {
+      button.onclick = () => {
+        document.querySelectorAll('main section').forEach(section => {
+          section.hidden = section.id !== button.dataset.page;
+        });
+        document.querySelectorAll('nav button').forEach(tab => {
+          tab.setAttribute('aria-pressed', String(tab === button));
+        });
+      };
+    });
+
+   byId('placeForm').onsubmit = event => {
+  event.preventDefault();
+  const form = event.target;
+  const input = form.elements.entry;
+  const button = form.querySelector('button');
+  const name = input.value.trim();
+  if (!name || button.disabled) return;
+
+  button.disabled = true;
+  byId('choice').textContent = 'Сохраняю…';
+
+  google.script.run
+    .withSuccessHandler(added => {
+      button.disabled = false;
+      if (!places.some(place => place.toLowerCase() === name.toLowerCase())) {
+        places.push(name);
+        const item = document.createElement('li');
+        item.textContent = name;
+        byId('placeList').append(item);
+      }
+      input.value = '';
+      byId('choice').textContent = added ? 'Место сохранено 💛' : 'Уже есть в списке';
+    })
+    .withFailureHandler(error => {
+      button.disabled = false;
+      byId('choice').textContent = 'Не удалось сохранить: ' + error.message;
+    })
+    .addPreviewPlace(name);
+};
+
+    byId('pick').onclick = () => {
+      byId('choice').textContent = places.length
+        ? 'Сегодня идём в ' + places[Math.floor(Math.random() * places.length)] + ' 💛'
+        : 'Сначала добавь хотя бы одно место.';
+    };
+
+    byId('moods').onclick = event => {
+      const button = event.target.closest('button');
+      if (button) byId('moodResult').textContent = 'Твой муд на сегодня: ' + button.textContent;
+    };
+
+    byId('wishForm').onsubmit = event => {
+      event.preventDefault();
+      const input = event.target.elements.entry;
+      const wish = input.value.trim();
+      if (!wish) return;
+      const item = document.createElement('li');
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.onchange = () => {
+        label.style.textDecoration = check.checked ? 'line-through' : '';
+      };
+      label.append(check, document.createTextNode(wish));
+      item.append(label);
+      byId('wishList').append(item);
+      input.value = '';
+    };
+  </script>
+</body>
+</html>
